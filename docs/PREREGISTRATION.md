@@ -1,6 +1,6 @@
 # Test-Set Evaluation Protocol
 
-**Protocol date:** 2026-11-09  
+**Protocol date:** 2026-11-09
 **Protocol status:** Written after the development-set pilot and before any test-set evaluation. This is not a prospective preregistration of the development experiments.
 
 ## 1. Question set and gold labels
@@ -65,3 +65,52 @@ Hypergraph evaluation is deferred. No precision threshold is claimed because a q
 - The AI-assisted audit must not be presented as a completed independent human audit.
 - Any deviation from this protocol must be documented and explained.
 
+## 7. Dataset Expansion and Protocol Amendment
+
+**Amendment date:** 2026-11-12
+**Dataset version:** v1 (frozen)
+**Status:** Expanded dataset created and structurally validated; held-out evaluation pending.
+
+The original 23-question development dataset was expanded to 123 questions. The original protocol and its historical results are retained unchanged.
+
+### 7.1 Frozen dataset
+
+- Working dataset: `data/eval/questions.jsonl`
+- Frozen evaluation dataset: `data/eval/questions_v1_frozen.jsonl`
+- SHA-256: `90512DE28967FF1EEFEF0BE6AAE2ED2D77A386013BFD363EF2A2AD9E111B7025`
+- Development questions: 73
+- Held-out test questions: 50
+- Total questions: 123
+
+The frozen copy was verified to have the same SHA-256 as the working dataset.
+
+### 7.2 Question-family distribution
+
+| Question family | Count |
+|---|---:|
+| Single-hop | 44 |
+| Multi-hop | 20 |
+| Conflicting evidence | 15 |
+| Insufficient evidence | 15 |
+| Unanswerable | 19 |
+| Numerical/methodological/comparative | 10 |
+| **Total** | **123** |
+
+The `category` field preserves these six distinctions. The existing checker uses broader `type` values for compatibility.
+
+### 7.3 Evaluation safeguards
+
+- The frozen dataset must not be modified.
+- Development questions may be used for experimentation and configuration selection.
+- Test questions must not be used for prompt tuning, threshold selection, retrieval tuning, or model selection.
+- Final test evaluation must take place only after configurations and evaluation procedures are fixed.
+- Results must report development and test performance separately.
+- Any deviations from these safeguards must be disclosed.
+
+### 7.4 Validation and annotation status
+
+The repository question checker reported 123 questions, zero errors, and zero warnings.
+
+A semantic review was reported as completed. This review does not constitute independent two-annotator validation or establish inter-annotator agreement.
+
+The expanded dataset is a subsequent amendment to the original protocol, not a prospective preregistration of the expanded development experiments.
