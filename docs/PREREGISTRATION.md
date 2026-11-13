@@ -249,8 +249,8 @@ This section supersedes the earlier description of the paired-comparison p-value
 
 ## 11. Final Held-Out TEST Evaluation Freeze
 
-**Freeze date:** To be recorded upon approval  
-**Status:** Proposed; TEST evaluation has not been authorized or performed.
+**Freeze date:** 2026-11-14  
+**Status:** Approved; TEST evaluation has not been performed.
 
 ### 11.1 Frozen evaluation artifacts
 
