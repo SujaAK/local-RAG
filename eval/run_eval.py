@@ -4,8 +4,10 @@ The test split refuses to run unless config/FROZEN exists (see docs/PREREGISTRAT
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -13,10 +15,10 @@ import numpy as np
 import pandas as pd
 
 from src.crypto import get_passphrase
-from src.manifest import write_manifest
+from src.manifest import write_manifest, corpus_hash, model_digest
 from src.pipeline import SYSTEMS, Pipeline
-from src.store import write_text_private
-from src.utils import ROOT, get_logger, load_config, rpath
+from src.store import read_text_private, write_text_private
+from src.utils import ROOT, config_hash, get_logger, load_config, rpath
 
 from . import metrics as M
 
@@ -28,6 +30,9 @@ def load_questions(cfg, split: str) -> list[dict]:
     qs = [json.loads(l) for l in p.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
     return [q for q in qs if q.get("split") == split]
 
+def questions_hash(qs: list[dict]) -> str:
+    payload = json.dumps(qs, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 def scoring_ranking(pipe: Pipeline, q: dict, res: dict, ks, system: str | None) -> list[dict]:
     """Chunks used for retrieval metrics. The answer only packs final_k chunks, so recall@10 computed from
@@ -66,6 +71,30 @@ def score_one(pipe: Pipeline, q: dict, res: dict, ks, checker, system: str | Non
     return row
 
 
+
+def _replace_with_retry(source: Path, target: Path, attempts: int = 5) -> bool:
+    """Replace a checkpoint, tolerating short-lived Windows file locks."""
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+            return True
+        except PermissionError:
+            if attempt + 1 < attempts:
+                time.sleep(0.5)
+    return False
+
+
+def _write_score_checkpoint(rows: list[dict], run_dir: Path) -> bool:
+    """Keep the latest scores in .tmp even if scores.csv is temporarily locked."""
+    tmp = run_dir / "scores.csv.tmp"
+    pd.DataFrame(rows).to_csv(tmp, index=False)
+    target = run_dir / "scores.csv"
+    if not _replace_with_retry(tmp, target):
+        log.warning("Could not replace scores.csv (possibly locked); latest scores remain in scores.csv.tmp")
+        return False
+    return True
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=None)
@@ -77,6 +106,8 @@ def main():
     ap.add_argument("--no-cache", action="store_true")
     ap.add_argument("--determinism", type=int, default=0, help="T12: rerun first 10 questions N times, no cache")
     ap.add_argument("--tag", default="")
+    ap.add_argument("--resume-dir", default=None, help="resume an existing run directory")
+    ap.add_argument("--stop-after", default=None, help="stop after completing this system")
     args = ap.parse_args()
 
     cfg = load_config(args.config)
@@ -87,13 +118,55 @@ def main():
         from src.audit import block_network
 
         block_network()
+
     pw = get_passphrase() if cfg.privacy.encrypt_at_rest else None
     models = args.models.split(",") if args.models else [cfg.model]
     systems = args.systems.split(",")
-    qs = load_questions(cfg, args.split)[: args.limit]
-    run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
-    run_dir = rpath(cfg, "runs_dir") / run_id
-    write_manifest(cfg, run_dir, models, {"split": args.split, "systems": systems, "n_questions": len(qs)})
+    if args.stop_after is not None:
+        if args.stop_after not in systems:
+            sys.exit("--stop-after must name one of the requested systems")
+        if len(models) != 1:
+            sys.exit("--stop-after currently requires exactly one model")
+    qs = load_questions(cfg, args.split)[:args.limit]
+    q_hash = questions_hash(qs)
+
+    if args.resume_dir:
+        run_dir = Path(args.resume_dir)
+        if not run_dir.is_absolute():
+            run_dir = ROOT / run_dir
+        run_dir = run_dir.resolve()
+
+        manifest_path = run_dir / "manifest.json"
+        if not run_dir.is_dir() or not manifest_path.is_file():
+            sys.exit(f"Resume refused: run directory or manifest not found: {run_dir}")
+
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        checks = {
+            "split": manifest.get("split") == args.split,
+            "systems": manifest.get("systems") == systems,
+            "question_count": manifest.get("n_questions") == len(qs),
+            "questions_hash": manifest.get("questions_hash") == q_hash,
+            "config_hash": manifest.get("config_hash") == config_hash(cfg),
+            "corpus_hash": manifest.get("corpus_hash") == corpus_hash(cfg),
+            "models": set(manifest.get("llms", {})) == set(models),
+        }
+        stored_models = manifest.get("llms", {})
+        current_models = {model: model_digest(model, cfg) for model in models}
+        checks["model_identity"] = (
+            all(value not in ("unknown", "server-reported: unknown") for value in current_models.values())
+            and current_models == stored_models
+        )
+        failed = [name for name, passed in checks.items() if not passed]
+        if failed:
+            sys.exit("Resume refused; manifest mismatch: " + ", ".join(failed))
+        log.info("Validated existing run for resume: %s", run_dir)
+    else:
+        run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + (f"-{args.tag}" if args.tag else "")
+        run_dir = rpath(cfg, "runs_dir") / run_id
+        write_manifest(cfg, run_dir, models, {
+            "split": args.split, "systems": systems, "n_questions": len(qs), "questions_hash": q_hash
+        })
+
     pipe = Pipeline(cfg, pw, use_cache=not args.no_cache)
     checker = None
     if not args.no_nli_metrics:
@@ -106,26 +179,124 @@ def main():
             checker = pipe.verifier
         else:
             checker = Verifier(cfg, pipe.retriever.embedder, model=chk, label_order=cfg.eval.nli_check_label_order)
-        write_manifest(cfg, run_dir, models, {"split": args.split, "systems": systems, "n_questions": len(qs),
-                                              "citation_check_nli": chk or cfg.verify.model})
+
+        if not args.resume_dir:
+            write_manifest(cfg, run_dir, models, {
+                "split": args.split, "systems": systems, "n_questions": len(qs), "questions_hash": q_hash,
+                "citation_check_nli": chk or cfg.verify.model
+            })
+
+    # Recover the best available score checkpoint.
     rows = []
+    if args.resume_dir:
+        candidates = []
+        for candidate in (run_dir / "scores.csv", run_dir / "scores.csv.tmp"):
+            if candidate.is_file():
+                frame = pd.read_csv(candidate)
+                if not frame.empty:
+                    candidates.append((len(frame), candidate.name, frame.to_dict("records")))
+        if candidates:
+            candidates.sort(key=lambda item: (item[0], item[1] == "scores.csv.tmp"))
+            rows = candidates[-1][2]
+
+    q_by_id = {str(q["id"]): q for q in qs}
+    requested_pairs = {(model, system) for model in models for system in systems}
+    score_qids = {pair: set() for pair in requested_pairs}
+
+    for row in rows:
+        pair = (str(row.get("model")), str(row.get("system")))
+        if pair not in requested_pairs:
+            sys.exit(f"Resume refused: unexpected score row for {pair}")
+        qid = str(row.get("qid"))
+        if qid not in q_by_id:
+            sys.exit(f"Resume refused: score contains unknown question ID {qid}")
+        if qid in score_qids[pair]:
+            sys.exit(f"Resume refused: duplicate score for {pair}, question {qid}")
+        score_qids[pair].add(qid)
+
+    # Verify raw-output checkpoints against score checkpoints before skipping anything.
+    raw_lines_by_pair = {}
+    if args.resume_dir:
+        for model, system in requested_pairs:
+            filename = f"{system}__{model.replace(':', '_').replace('/', '_')}.jsonl"
+            raw_path = run_dir / (filename + ".enc" if cfg.privacy.encrypt_at_rest else filename)
+            lines = []
+            raw_qids = set()
+
+            if raw_path.is_file():
+                content = read_text_private(raw_path, pw)
+                lines = [line for line in content.splitlines() if line.strip()]
+                for line in lines:
+                    try:
+                        item = json.loads(line)
+                        qid = str(item["qid"])
+                    except (json.JSONDecodeError, KeyError, TypeError):
+                        sys.exit(f"Resume refused: invalid raw checkpoint line in {raw_path}")
+                    if qid not in q_by_id:
+                        sys.exit(f"Resume refused: unknown question ID {qid} in {raw_path}")
+                    if qid in raw_qids:
+                        sys.exit(f"Resume refused: duplicate raw output for {pair}, question {qid}")
+                    raw_qids.add(qid)
+
+            if raw_qids != score_qids[(model, system)]:
+                sys.exit(
+                    f"Resume refused: raw/score checkpoint mismatch for {system}/{model} "
+                    f"(raw={len(raw_qids)}, scores={len(score_qids[(model, system)])}). "
+                    "No evaluation was started."
+                )
+            raw_lines_by_pair[(model, system)] = lines
+
     for model in models:
         for system in systems:
-            lines = []
-            for q in qs:
+            pair = (model, system)
+            lines = raw_lines_by_pair.get(pair, [])
+            completed = set(score_qids[pair])
+
+            raw_name = f"{system}__{model.replace(':', '_').replace('/', '_')}.jsonl"
+            raw_path = run_dir / raw_name
+            raw_tmp = raw_path.with_name(raw_path.name + ".tmp")
+            raw_final = raw_path.with_name(raw_path.name + ".enc") if cfg.privacy.encrypt_at_rest else raw_path
+
+            pending = [q for q in qs if str(q["id"]) not in completed]
+            if not pending:
+                log.info("already complete %s / %s (%d questions)", system, model, len(completed))
+                if args.stop_after == system:
+                    log.info("Requested stopping point reached after %s; run is checkpointed.", system)
+                    break
+                continue
+            log.info("resuming %s / %s: %d completed, %d remaining",
+                     system, model, len(completed), len(pending))
+
+            for q in pending:
                 res = pipe.answer(q["question"], system, model)
-                lines.append(json.dumps({"qid": q["id"], **res}, default=str))
                 r = score_one(pipe, q, res, cfg.eval.ks, checker, system)
                 r.update({"system": system, "model": model})
                 rows.append(r)
-            # Raw outputs hold full evidence text: written encrypted in private mode (plaintext never on disk).
-            write_text_private(run_dir / f"{system}__{model.replace(':', '_').replace('/', '_')}.jsonl",
-                               "\n".join(lines) + "\n", cfg, pw)
-            log.info("done %s / %s (%d questions)", system, model, len(qs))
-    df = pd.DataFrame(rows)
-    df.to_csv(run_dir / "scores.csv", index=False)
+                lines.append(json.dumps({"qid": q["id"], **res}, default=str))
 
-    if args.determinism:
+                # Save raw evidence first; never leave a score without its raw result.
+                written_tmp = write_text_private(raw_tmp, "\n".join(lines) + "\n", cfg, pw)
+                if not _replace_with_retry(written_tmp, raw_final):
+                    raise PermissionError(
+                        f"Could not replace raw checkpoint {raw_final}; latest temporary file is {written_tmp}"
+                    )
+
+                if not _write_score_checkpoint(rows, run_dir):
+                    raise PermissionError(
+                        "Score checkpoint failed; latest scores remain in scores.csv.tmp. "
+                        "Close any application locking scores.csv before resuming."
+                    )
+                completed.add(str(q["id"]))
+
+            log.info("done %s / %s (%d questions)", system, model, len(completed))
+            if args.stop_after == system:
+                log.info("Requested stopping point reached after %s; run is checkpointed.", system)
+                break
+
+    if not _write_score_checkpoint(rows, run_dir):
+        raise PermissionError("Final scores.csv checkpoint failed; close any application locking the file and retry.")
+
+    if args.determinism and args.stop_after is None:
         det = {}
         for model in models:
             for system in systems:
@@ -136,6 +307,7 @@ def main():
                 det[f"{system}/{model}"] = M.determinism_rate(runs)
         (run_dir / "determinism.json").write_text(json.dumps(det, indent=2))
         log.info("determinism (exact-match rate): %s", det)
+
     print(f"Run written to {run_dir}")
     print(f"Next: python -m eval.report --run {run_dir}")
 

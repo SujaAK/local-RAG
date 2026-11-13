@@ -13,20 +13,54 @@ def bootstrap_ci(values, n: int = 10000, seed: int = 0, alpha: float = 0.05):
     return float(v.mean()), float(np.quantile(means, alpha / 2)), float(np.quantile(means, 1 - alpha / 2))
 
 
+
 def paired_bootstrap(a, b, n: int = 10000, seed: int = 0):
-    """Resamples QUESTIONS (pairs). Returns mean diff (b - a), 95% CI, two-sided bootstrap p, Cohen's d_z."""
+    """Paired question bootstrap CI and two-sided sign-flip permutation p-value."""
     a, b = np.asarray(a, float), np.asarray(b, float)
     mask = ~(np.isnan(a) | np.isnan(b))
     d = (b - a)[mask]
+
     if len(d) == 0:
-        return {"diff": float("nan"), "lo": float("nan"), "hi": float("nan"), "p": float("nan"), "dz": float("nan"), "n": 0}
+        return {
+            "diff": float("nan"),
+            "lo": float("nan"),
+            "hi": float("nan"),
+            "p": float("nan"),
+            "dz": float("nan"),
+            "n": 0,
+        }
+
     rng = np.random.default_rng(seed)
+
+    # Paired bootstrap confidence interval.
     means = d[rng.integers(0, len(d), (n, len(d)))].mean(axis=1)
-    p = 2 * min((means <= 0).mean(), (means >= 0).mean())
+
+    # Two-sided paired sign-flip permutation test.
+    observed = abs(d.mean())
+    extreme = 0
+    permutations = 100000
+    batch_size = 10000
+
+    for start in range(0, permutations, batch_size):
+        size = min(batch_size, permutations - start)
+        signs = rng.choice((-1.0, 1.0), size=(size, len(d)))
+        permuted_means = (signs * d).mean(axis=1)
+        extreme += np.count_nonzero(
+            np.abs(permuted_means) >= observed - 1e-12
+        )
+
+    p = (extreme + 1) / (permutations + 1)
+
     sd = d.std(ddof=1) if len(d) > 1 else float("nan")
-    return {"diff": float(d.mean()), "lo": float(np.quantile(means, 0.025)), "hi": float(np.quantile(means, 0.975)),
-            "p": float(min(1.0, max(p, 1.0 / n))), "dz": float(d.mean() / sd) if sd and sd == sd and sd > 0 else float("nan"),
-            "n": int(len(d))}
+
+    return {
+        "diff": float(d.mean()),
+        "lo": float(np.quantile(means, 0.025)),
+        "hi": float(np.quantile(means, 0.975)),
+        "p": float(p),
+        "dz": float(d.mean() / sd) if sd and np.isfinite(sd) and sd > 0 else float("nan"),
+        "n": int(len(d)),
+    }
 
 
 def wilcoxon(a, b):
