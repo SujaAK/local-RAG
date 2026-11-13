@@ -1,4 +1,4 @@
-# Test-Set Evaluation Protocol
+﻿# Test-Set Evaluation Protocol
 
 **Protocol date:** 2026-11-09
 **Protocol status:** Written after the development-set pilot and before any test-set evaluation. This is not a prospective preregistration of the development experiments.
@@ -245,3 +245,51 @@ The bootstrap confidence intervals and permutation p-values answer different sta
 Because this correction was made after the initial results were examined, the inferential results are exploratory. The correction does not remove the limitations arising from the post-run audit design, the 24-question sample, or the assumptions of the permutation test.
 
 This section supersedes the earlier description of the paired-comparison p-value procedure in Section 8.3 and the statement in Section 9.1 that the statistical analysis remained unchanged. The annotation labels, consensus procedure, audit population, primary outcome, and bootstrap confidence-interval procedure were not changed by this correction.
+
+
+## 11. Final Held-Out TEST Evaluation Freeze
+
+**Freeze date:** To be recorded upon approval  
+**Status:** Proposed; TEST evaluation has not been authorized or performed.
+
+### 11.1 Frozen evaluation artifacts
+
+The following artifacts define the held-out evaluation:
+
+- **Dataset:** `data/eval/questions_v1_frozen.jsonl`
+- **Dataset SHA-256:** `90512DE28967FF1EEFEF0BE6AAE2ED2D77A386013BFD363EF2A2AD9E111B7025`
+- **Development questions:** 73
+- **Held-out TEST questions:** 50
+- **Primary configuration:** `config/config.win.topn.yaml`
+- **Configuration file SHA-256:** `0E731E561D5181F105518E516E8CE2A051B769D9DD0516ECD4499F22807FE249`
+- **Resolved configuration hash:** `a7a72e0b7a71f2deeac246658f7c446e281f77b9907844e1dab3d651961f08ae`
+- **Corpus SHA-256:** `41b34c23393be550bbfa36bc60d47ca94b1647eb01beb0b1b078f927bdc91cc3`
+- **Dependency snapshot:** `requirements.lock`
+- **Dependency snapshot SHA-256:** `638D4B0826CC74C362628F0D24E2AEF7603A42200BF12059D96E0A1EDC484DEC`
+
+The primary configuration reproduces the configuration hash recorded in the expanded DEV run. The corpus hash also matches that run.
+
+### 11.2 Evaluation implementation
+
+The expanded DEV evaluation used commit 2641711. The finalized TEST evaluation implementation is committed at 819ff3c — Harden evaluation checkpoints and citation audit. The latter includes evaluation checkpoint/resume and citation-audit/statistical-analysis hardening. This implementation change is disclosed rather than treated as an identical-code replication.
+
+The TEST evaluation will use the five systems evaluated during DEV:
+
+`S0, S1, S2, S3, S3R`
+
+The generator, retrieval, verification settings, and thresholds will remain those defined by the frozen primary configuration. The later `config.win.v2.yaml` configuration will not be substituted for the primary configuration.
+
+### 11.3 TEST safeguards
+
+- The 50 held-out TEST questions must not be used for configuration selection, prompt modification, threshold tuning, retrieval tuning, or model selection.
+- The frozen dataset and primary configuration must not be modified during TEST evaluation.
+- The evaluation must use the recorded corpus, dependency snapshot, and model identity.
+- Any environmental or implementation deviation must be recorded and explained.
+- TEST results must be reported separately from DEV results.
+- No TEST result may be used to revise the evaluation protocol and then reported as confirmatory evidence from the same TEST set.
+
+### 11.4 Historical record
+
+This amendment supplements the original protocol and subsequent amendments. It does not retrospectively change the original protocol date, historical configuration hashes, development results, annotation procedures, or post-run statistical corrections.
+
+The TEST evaluation remains pending until the formal freeze is approved and the repository freeze gate is activated.
