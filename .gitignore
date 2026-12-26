@@ -11,3 +11,23 @@ runs/*
 logs/*
 !logs/.gitkeep
 config/FROZEN
+
+# Local preservation and review archives
+V2_MAPPED_WORKING_PACKAGE/
+backups/
+v2_reconciled_working/
+data/eval/independent_review_v2/
+data/eval/validation_v2/
+
+# Intermediate V2 candidates and temporary build scripts
+data/eval/questions_v2_adjudicated_primary_candidate.jsonl*
+build_v2_reconciled_working.py
+reproduce_v2_*.py
+
+# Private or intermediate annotation material
+label_sheet*.csv
+dump_dpr.txt
+phase0.patch
+
+# Do not publish ZIP archives
+*.zip

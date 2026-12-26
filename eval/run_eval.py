@@ -45,7 +45,11 @@ def scoring_ranking(pipe: Pipeline, q: dict, res: dict, ks, system: str | None) 
 
 
 def score_one(pipe: Pipeline, q: dict, res: dict, ks, checker, system: str | None = None) -> dict:
+    gold = q.get("gold_evidence", [])
+    retrieval_eligible = bool(q.get("retrieval_metrics_eligible", bool(gold))) and bool(gold)
     row = {"qid": q["id"], "type": q.get("type"), "answerable": q.get("answerable", True),
+           "primary_eligible": bool(q.get("primary_eligible", True)),
+           "retrieval_metrics_eligible": retrieval_eligible,
            "abstained": res["abstained"], "n_generated": res["n_generated"],
            "n_shown": len(res["shown"]), "coverage": M.coverage(len(res["shown"]), res["n_generated"]),
            "latency_total": res["latency"]["total"],
@@ -53,8 +57,13 @@ def score_one(pipe: Pipeline, q: dict, res: dict, ks, checker, system: str | Non
            "parse_error": float(bool(res.get("parse_error"))),
            "n_repaired": res.get("n_repaired", 0),
            "repaired_rate": (res.get("n_repaired", 0) / len(res["shown"])) if res["shown"] else float("nan")}
-    retrieved = scoring_ranking(pipe, q, res, ks, system)
-    row.update(M.retrieval_metrics(retrieved, q.get("gold_evidence", []), ks))
+    if retrieval_eligible:
+        retrieved = scoring_ranking(pipe, q, res, ks, system)
+        row.update(M.retrieval_metrics(retrieved, gold, ks))
+    else:
+        row.update({f"recall@{k}": float("nan") for k in ks})
+        row.update({f"allgold@{k}": float("nan") for k in ks})
+        row.update({"mrr": float("nan"), "ndcg@10": float("nan")})
     labels = [c.get("label") for c in res["claims"]]          # verifier labels BEFORE the abstention rule hides claims
     row.update({"n_supported": labels.count("Supported"), "n_contested": labels.count("Contested"),
                 "n_unsupported": labels.count("Unsupported"), "n_insufficient": labels.count("Insufficient"),
@@ -111,9 +120,27 @@ def main():
     args = ap.parse_args()
 
     cfg = load_config(args.config)
-    if args.split == "test" and not (ROOT / "config" / "FROZEN").exists():
-        sys.exit("Refusing to run the TEST split: create config/FROZEN after committing "
-                 "docs/PREREGISTRATION.md (thresholds frozen, gate G5).")
+    if args.split == "test":
+        import hashlib
+        marker_path = ROOT / "config" / "FROZEN_V2.json"
+        if not marker_path.is_file():
+            sys.exit("Refusing TEST: V2 freeze record config/FROZEN_V2.json is missing.")
+        try:
+            marker = json.loads(marker_path.read_text(encoding="utf-8"))
+            dataset_path = rpath(cfg, "eval_dir") / "questions.jsonl"
+            config_path = Path(args.config) if args.config else ROOT / "config" / "config.win.topn.yaml"
+            if not config_path.is_absolute():
+                config_path = ROOT / config_path
+            dataset_hash = hashlib.sha256(dataset_path.read_bytes()).hexdigest()
+            config_hash_value = hashlib.sha256(config_path.read_bytes()).hexdigest()
+            if marker.get("dataset_sha256") != dataset_hash:
+                sys.exit("Refusing TEST: deployed dataset hash does not match V2 freeze record.")
+            if marker.get("config_sha256") != config_hash_value:
+                sys.exit("Refusing TEST: configuration hash does not match V2 freeze record.")
+            if marker.get("dataset_rows") != 112 or marker.get("test_questions") != 39:
+                sys.exit("Refusing TEST: V2 freeze record has unexpected dataset counts.")
+        except (OSError, ValueError, TypeError) as exc:
+            sys.exit(f"Refusing TEST: invalid V2 freeze record: {exc}")
     if cfg.privacy.offline:
         from src.audit import block_network
 

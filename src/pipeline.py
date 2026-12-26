@@ -4,7 +4,7 @@ from __future__ import annotations
 import time
 
 from . import render
-from .generate import generate_baseline, generate_claims
+from .generate import fit_evidence_context, generate_baseline, generate_claims
 from .pack import pack_evidence
 from .store import close_db, load_chunks, open_db
 from .utils import OutputCache, get_logger, rpath, sha256_text
@@ -75,6 +75,14 @@ class Pipeline:
                     retrieved.append(dict(self.chunks[cid], rank=len(retrieved) + 1))
         s = lap("retrieve", s)
         evidence, evidence_text = pack_evidence(retrieved, cfg.pack.context_token_budget)
+        system_file = (
+            str(cfg.get("claims_prompt", "system_claims.txt"))
+            if spec["gen"] == "claims"
+            else "system_baseline.txt"
+        )
+        evidence, evidence_text = fit_evidence_context(
+            cfg, question, evidence, system_file
+        )
         s = lap("pack", s)
         gen = (generate_claims if spec["gen"] == "claims" else generate_baseline)(
             cfg, model, question, evidence_text, self.cache)

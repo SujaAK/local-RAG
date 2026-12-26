@@ -63,8 +63,10 @@ def check(questions: list[dict], chunks: dict[str, dict], max_words: int = 40) -
         if "EXAMPLE" in str(q.get("question", "")):
             errors.append(f"{tag}: still an EXAMPLE row; delete it")
         gold = q.get("gold_evidence", [])
-        if q.get("answerable") is True and not gold:
+        if q.get("answerable") is True and not gold and q.get("retrieval_metrics_eligible") is not False:
             errors.append(f"{tag}: answerable but no gold_evidence")
+        elif q.get("answerable") is True and not gold and q.get("retrieval_metrics_eligible") is False:
+            warns.append(f"{tag}: answerable; retrieval metrics explicitly disabled because indexed gold is unavailable")
         if q.get("answerable") is False and gold:
             errors.append(f"{tag}: unanswerable but has gold_evidence")
         if q.get("type") == "unanswerable" and q.get("answerable") is not False:

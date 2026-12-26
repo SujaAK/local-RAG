@@ -9,7 +9,7 @@ import pandas as pd
 
 from . import stats
 
-METRICS = ["recall@5", "recall@10", "allgold@10", "mrr", "ndcg@10", "citation_precision_auto", "citation_recall_auto",
+METRICS = ["recall@5", "recall@10", "allgold@5", "allgold@10", "mrr", "ndcg@10", "citation_precision_auto", "citation_recall_auto",
            "fabrication_rate", "fabrication_rate_raw", "coverage", "answered", "parse_error", "n_repaired", "repaired_rate",
            "truncated", "n_supported", "n_contested", "n_unsupported", "n_insufficient", "latency_total"]
 
@@ -17,7 +17,11 @@ METRICS = ["recall@5", "recall@10", "allgold@10", "mrr", "ndcg@10", "citation_pr
 def summary_table(df: pd.DataFrame, n_boot: int) -> pd.DataFrame:
     rows = []
     for (system, model), g in df.groupby(["system", "model"]):
-        row = {"system": system, "model": model, "n_questions": g["qid"].nunique()}
+        n_answerable = int(g["answerable"].fillna(False).astype(bool).sum()) if "answerable" in g else 0
+        n_retrieval = int(g["recall@5"].notna().sum()) if "recall@5" in g else 0
+        row = {"system": system, "model": model, "n_questions": g["qid"].nunique(),
+               "n_answerable": n_answerable, "n_should_abstain": int(len(g) - n_answerable),
+               "n_retrieval_questions": n_retrieval}
         for m in METRICS:
             if m in g:
                 mean, lo, hi = stats.bootstrap_ci(g[m].dropna().tolist(), n_boot)

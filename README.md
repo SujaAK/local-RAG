@@ -1,237 +1,281 @@
 # Privacy-Preserving Local RAG for Academic Literature Review
 
-Implementation of the plan in *Research Survey, Gap Analysis, Implementation Plan and Test Protocol* (Parts B and C).
-Fully local: PDFs, queries, embeddings and logs stay on the machine. The pipeline retrieves evidence from a small
-paper library, generates **claim-form** answers with citations, checks every claim against its cited passage
-(rules plus NLI), and abstains when support is weak.
+A fully local Retrieval-Augmented Generation (RAG) system for answering questions about a fixed collection of academic papers. The system retrieves scholarly evidence, generates structured claims with citations, applies deterministic validation and Natural Language Inference (NLI), and abstains when evidence support is insufficient.
 
-Status: a working system with a **small, exploratory development-set evaluation** (23 questions, 40 papers,
-one 1.5B model, one annotator). Read "Results" and "Limitations" before quoting any number.
+This repository accompanies the submitted paper:
 
-## Requirements
-- Python 3.11+ (developed and run on 3.13.2, Windows 11, CPU only, about 7 GB RAM).
-- A local model server: [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` (used for all reported
-  results) or [Ollama](https://ollama.com) (default in `config/config.yaml`).
-- Models cached locally for offline use: `all-MiniLM-L6-v2` (embeddings), `cross-encoder/ms-marco-MiniLM-L-6-v2`
-  (reranker), `cross-encoder/nli-deberta-v3-base` (verifier), and the generator
-  (Qwen2.5-1.5B-Instruct, Q4_K_M GGUF).
+**Local Retrieval Augmented Generation for Scholarly Literature on Low Resource Hardware**
 
-## Quick start (Windows, PowerShell; the configuration used for the reported results)
+Suja Akhter  
+Computer Engineering, Jamia Millia Islamia, New Delhi, India  
+INDIACom-2027
+
+---
+
+## 1. Project overview
+
+The project investigates whether a compact language model can support an evidence-constrained scholarly RAG workflow on CPU-only hardware.
+
+The implementation uses:
+
+- 40 academic papers.
+- 693 PDF pages.
+- 589 extracted sections.
+- 1,250 searchable text segments.
+- `all-MiniLM-L6-v2` for dense embeddings.
+- FAISS for dense retrieval.
+- BM25 and Reciprocal Rank Fusion (RRF) for hybrid retrieval.
+- `cross-encoder/ms-marco-MiniLM-L-6-v2` for reranking.
+- Qwen2.5-1.5B-Instruct in Q4_K_M GGUF format for generation.
+- `nli-deberta-v3-base` for claim verification.
+- `llama.cpp` for local language-model inference.
+
+The system was developed and evaluated on Windows 11 using CPU-only hardware with approximately 7.6 GB RAM.
+
+**Research scope:** This is an empirical investigation of an implemented local RAG system. It does not introduce a novel retrieval or NLI algorithm.
+
+## 2. System architecture
+
+The implementation consists of the following stages:
+
+1. PDF ingestion, text extraction and metadata processing.
+2. Text segmentation and overlapping chunk construction.
+3. Dense embedding generation and FAISS indexing.
+4. Hybrid retrieval using dense search and BM25.
+5. Reciprocal Rank Fusion and neural reranking.
+6. Evidence selection and context packing.
+7. Structured claim generation.
+8. Deterministic validation of citations, numerical values and verbatim text.
+9. NLI-based claim verification.
+10. Abstention and citation repair.
+11. Local CLI and Streamlit interfaces.
+
+The five investigated systems are cumulative.
+
+| System | Functionality |
+|---|---|
+| S0 | Dense retrieval and free-text generation |
+| S1 | S0 plus BM25, RRF and neural reranking |
+| S2 | S1 plus structured claims and deterministic validation V1–V4 |
+| S3 | S2 plus NLI verification and abstention |
+| S3R | S3 plus citation repair |
+
+Optional encryption-at-rest and hypergraph retrieval functionality is available in the implementation but was not activated in the five evaluated systems.
+
+## 3. Research results
+
+The submitted paper reports a 30-question core evaluation cohort and a separate nine-question sensitivity cohort.
+
+The core cohort contains 15 expected-answerable and 15 expected-abstention questions. Thirteen answerable questions have indexable gold evidence and contribute to retrieval metrics.
+
+### Retrieval performance
+
+| System | Recall@5 | Recall@10 | AllGold@5 | AllGold@10 |
+|---|---:|---:|---:|---:|
+| S0 | 0.538 | 0.769 | 0.462 | 0.615 |
+| S1 | 0.769 | 0.923 | 0.615 | 0.846 |
+
+S1 improved observed Recall@5 by 0.231 compared with S0. However, the retrieval differences were not statistically significant following Holm correction.
+
+S1–S3R use the same retrieval method, so their retrieval metrics are identical by design.
+
+### Claim presentation and answering
+
+| System | Claim presentation rate | Questions answered | Answer rate |
+|---|---:|---:|---:|
+| S0 | 1.000 | 30/30 | 1.000 |
+| S1 | 1.000 | 29/30 | 0.967 |
+| S2 | 0.738 | 23/30 | 0.767 |
+| S3 | 0.138 | 6/30 | 0.200 |
+| S3R | 0.245 | 10/30 | 0.333 |
+
+NLI verification substantially reduced the number of claims presented and questions answered. Citation repair recovered some output, but the observed increases were not statistically significant after correction.
+
+### Human claim audit
+
+The human audit covered 224 distinct claim records across the five systems.
+
+Exact inter-annotator agreement was 87.50%, with Cohen's kappa of 0.786790.
+
+Among the structured systems:
+
+| System | Strictly supported claims | Strict support proportion |
+|---|---:|---:|
+| S2 | 23/73 | 31.5% |
+| S3 | 23/74 | 31.1% |
+| S3R | 32/74 | 43.2% |
+
+S3R achieved the highest strict-support proportion among the structured systems. However, 32 S3R claims remained Unsupported and one was Contradicted.
+
+These figures measure claim-to-evidence support, not overall answer accuracy, completeness or usefulness.
+
+### Statistical interpretation
+
+The paper uses question-level bootstrap confidence intervals, paired comparisons and Holm correction across predefined comparison families.
+
+The observed retrieval improvements and citation-repair improvements should not be presented as statistically established enhancements.
+
+## 4. Important evaluation limitations
+
+The evaluation must be interpreted within its actual design.
+
+- The active V2 dataset contains 112 questions: 73 development and 39 TEST.
+- All 39 TEST identifiers had already appeared in an earlier 42-question TEST cohort.
+- Consequently, the reported TEST investigation is post-exposure, not a fresh prospective held-out evaluation.
+- The retrieval analysis uses a relatively small core cohort of 13 questions.
+- The nine-question sensitivity cohort is analysed separately.
+- The five system configurations are cumulative rather than a full factorial experiment.
+- One 1.5B generator and one 40-paper corpus were investigated.
+- NLI thresholds and premise-construction rules were not calibrated on an untouched dataset.
+- Human claim auditing measures support by cited evidence, not general factual truth.
+- Latency figures are descriptive and do not establish controlled hardware-efficiency comparisons.
+
+The results do not establish generalised scholarly RAG reliability or verified privacy.
+
+## 5. Privacy and local execution
+
+The application is designed for local processing.
+
+The implementation includes an in-process offline guard and optional encryption-at-rest functionality.
+
+However, local execution and offline configuration do not independently guarantee confidentiality.
+
+The submitted investigation did not enable encryption-at-rest, conduct packet-capture testing or complete a formal threat-model assessment.
+
+Potential exposure through local files, backups, logs, a compromised host, configuration errors and model-server processes remains relevant.
+
+Do not describe this project as providing verified privacy or complete network isolation.
+
+## 6. Requirements
+
+- Python 3.11 or later.
+- A local `llama.cpp` model server.
+- Locally available embedding, reranking and verification models.
+- Qwen2.5-1.5B-Instruct Q4_K_M GGUF model.
+- Sufficient RAM and disk space for the model, corpus and indexes.
+
+The reported experiments used Windows 11 and CPU-only inference.
+
+## 7. Setup and execution
+
+### Create the Python environment
+
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-# CPU-only machine? install CPU PyTorch FIRST (avoids a multi-GB CUDA download):
-#   pip install torch --index-url https://download.pytorch.org/whl/cpu
-pip install -r requirements.txt          # exact versions used for the reported runs: requirements.lock
-# SETUP PHASE (needs network): download the papers and models once
-python scripts/fetch_papers.py --preset core --email you@example.com   # or put open-access PDFs in data/papers/
-# RUN PHASE (offline). Terminal 1: model server. Keep -c equal to num_ctx in the config (4096).
-llama-server -m "C:\full\path\to\qwen2.5-1.5b-instruct-q4_k_m.gguf" --port 8080 -c 4096
-# Terminal 2:
-$env:RAG_CONFIG = "config\config.win.v2.yaml"
-python -m src.cli build --force           # ingest -> chunk -> embed -> index (--force re-ingests unchanged PDFs)
+```
+
+For CPU-only PyTorch installations, install the appropriate CPU build before installing the remaining dependencies.
+
+```powershell
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+```
+
+For exact dependency reproduction, use the repository's `requirements.lock`.
+
+### Prepare the local model server
+
+Start `llama-server` with the required Qwen2.5-1.5B-Instruct Q4_K_M GGUF model.
+
+```powershell
+llama-server -m "C:\path\to\qwen2.5-1.5b-instruct-q4_k_m.gguf" --port 8080 -c 4096
+```
+
+### Build the local corpus index
+
+```powershell
+python -m src.cli build --force
+```
+
+### Run the application
+
+```powershell
 python -m src.cli ask "What chunk sizes do the papers compare?" --system S3R
 streamlit run app/streamlit_app.py
-python -m pytest -q                       # one test (Unix sockets) is skipped on Windows
 ```
-Paths that contain spaces must be quoted in PowerShell, for example `--run "runs\<id>"`.
 
-Linux/macOS with Ollama: `bash scripts/setup_models.sh qwen2.5:7b-instruct`, then the same `src.cli` commands. For
-8 GB RAM without a GPU use `config/config.tier1.yaml` (3B model; **unmeasured defaults**).
+### Run automated tests
 
-## Systems
-| System | What it adds |
-|---|---|
-| S0 | Dense retrieval baseline, free-text answer |
-| S1 | + hybrid BM25/RRF retrieval and cross-encoder rerank |
-| S2 | + claim-form generation and deterministic validators V1–V4 |
-| S3 | + NLI verification and abstention |
-| S3R | S3 + citation repair: a claim that fails against its cited passage is re-pointed to another passage (same paper by default) that entails it |
-| S4 | S3 with `privacy.encrypt_at_rest: true` (SQLite, FAISS index and run outputs encrypted; passphrase required) |
-| S5 | S3 + hypergraph retrieval expansion (optional; **not evaluated**) |
-
-Every add-on is a config flag; prompts, thresholds and chunk sizes live in `config/`. Configs can extend other
-configs through a chain (`extends:`).
-
-## Configurations
-| File | Purpose |
-|---|---|
-| `config/config.yaml` | Base defaults (Ollama backend) |
-| `config/config.win.yaml` | Windows, llama.cpp, CPU; `max_sentence` premise |
-| `config/config.win.topn.yaml` | `top_n` premise. **Frozen in `docs/PREREGISTRATION.md` (hash recorded); do not edit** |
-| `config/config.win.audit.yaml` | As topn, with the independent citation-check model disabled (it is not available offline) |
-| `config/config.win.v2.yaml` | **Final configuration**: `premise_mode: union`, Contested check off, `count_contested: false`. Extends topn |
-| `config/config.tier1.yaml` | 3B model, 8 GB RAM (unmeasured) |
-
-Why v2 differs from topn (evidence from the development runs, details under Results): a three-sentence joined NLI
-premise made the verifier reject claims copied word for word from their cited passage; and the Contested check
-fired on unrelated passages. Union premise = a claim counts as supported if either the best single sentence or the
-joined top-n premise entails it. `tau_entail` (0.7) and `tau_contra` (0.5) are unchanged from the frozen protocol.
-
-## Map: plan -> code
-| Plan | Code |
-|---|---|
-| S1 Ingest (stages 1-2) | `src/ingest.py` (Unicode NFKC normalisation folds PDF ligatures) |
-| S2 Chunking (3) | `src/chunk.py` |
-| S3 Embeddings + FAISS (4-5) | `src/embed.py` |
-| S4 BM25 + RRF (add-on A4) | `src/sparse.py`, `src/retrieve.py` |
-| S5 Retrieval + rerank (7) | `src/retrieve.py` |
-| S6 Evidence packing (8) | `src/pack.py` |
-| S7 Claim-form generation (9) | `src/generate.py` (JSON retry, salvage of truncated output, duplicate-claim removal) |
-| S8 Deterministic validators V1-V4 (10) | `src/validate.py` |
-| S9 NLI verification and repair (A1) | `src/verify.py` |
-| S10 Abstention + rendering | `src/render.py` |
-| S11 Draft review (6, 9) | `src/review_draft.py` (**not evaluated**) |
-| S12 Interface | `app/streamlit_app.py`, `src/cli.py` |
-| B4 Privacy (A2) | `src/audit.py`, `src/crypto.py`, `src/store.py`, `docs/PRIVACY_AUDIT.md` |
-| B5 Reproducibility (A3) | `src/manifest.py`, `src/utils.py` (output cache) |
-| B8 Hypergraph (optional A5) | `src/hypergraph.py` (**not evaluated**) |
-| C3 Systems | `src/pipeline.py` (`SYSTEMS`) |
-| C4/C5 Metrics and statistics | `eval/metrics.py`, `eval/stats.py`, `eval/report.py` |
-
-Scripts: `scripts/fetch_papers.py` (corpus download), `scripts/draft_questions.py` and `scripts/check_questions.py`
-(question drafting and validation), `scripts/reverify.py` (re-label saved claims offline and score them against
-hand labels), `scripts/diag_nli.py` (NLI diagnostics), `scripts/run_offline.sh` (Linux offline / network-namespace test).
-
-## Evaluation workflow
 ```powershell
-python scripts/check_questions.py --config config\config.win.v2.yaml
-# The model server must be running for every system (all of S0-S3R call the LLM).
-python -m eval.run_eval --config config\config.win.v2.yaml --split dev --systems S2,S3,S3R --tag my_run --no-nli-metrics --no-cache
-python -m eval.report --run runs\<run-folder>
+python -m pytest tests -q
 ```
-- Use `--no-cache` for any latency measurement: S2 and S3 send identical generation prompts, so with the output
-  cache on, S3 reuses S2's generations and its latency excludes generation.
-- Retrieval metrics are scored at depth `max(ks)` (10), independent of how many chunks are packed into the prompt.
-  Keep `retrieval.rerank_pool`, `dense_k` and `sparse_k` at 10 or more.
-- `eval.report` runs Holm-corrected paired bootstrap tests over a **confirmatory family only**: retrieval metrics for
-  S1 vs S0; coverage and answered rate for S3 vs S2 (and S3R vs S3); latency for consecutive systems. Label counts,
-  truncation and similar columns are descriptive.
-- Checking the verifier against hand labels (no model server needed):
-  ```powershell
-  python scripts/reverify.py --config config\config.win.v2.yaml --run "runs\<id>\S3__qwen2.5-1.5b-instruct.jsonl" --label-sheet label_sheet.csv   # blind, shuffled sheet + _key.csv
-  # label the sheet (Supported / Partly / Unsupported), save as CSV UTF-8, then:
-  python scripts/reverify.py --config config\config.win.v2.yaml --run "runs\<id>\S3__qwen2.5-1.5b-instruct.jsonl" --human label_sheet_completed.csv
-  ```
-  Optional flags: `--premise-mode`, `--premise-sentences`, `--no-contested`, `--sweep-tau`, `--prefill` (copy labels from an
-  earlier sheet).
 
-## Results (development set, exploratory; not test-set performance)
-Three runs are kept: `20261109-120850-topn_comparison` (before the bug fixes; superseded and not comparable),
-`20261110-214149-fixedA_nocache` (after the code fixes; S0-S3, `config.win.topn.yaml`) and
-`20261111-131826-v2_nocache` (final; S2, S3, S3R, `config.win.v2.yaml`). Corpus: 40 papers, 1,250 chunks.
-Questions: 23 (19 answerable, 4 unanswerable). Generator: Qwen2.5-1.5B-Instruct Q4_K_M, temperature 0, seed 42.
+## 8. Evaluation and reproducibility
 
-**Retrieval** (run `20261110-214149`, 19 answerable questions; S1-S3 share one retriever):
+The repository preserves the historical V1 evaluation freeze and the later operational V2 freeze.
 
-| | recall@5 | recall@10 | MRR | nDCG@10 |
-|---|---|---|---|---|
-| S0 dense | 0.421 | 0.421 | 0.346 | 0.365 |
-| S1 hybrid + rerank | 0.737 | 0.895 | 0.493 | 0.590 |
+The V2 freeze records:
 
-S1 vs S0 recall@10: +0.47, 95% CI 0.26-0.68, Holm-adjusted p < 0.001. The differences in recall@5, MRR and nDCG@10 are not
-significant after correction. One question is 5.3 points.
+- Dataset: `data/eval/questions.jsonl`
+- Configuration: `config/config.win.topn.yaml`
+- Freeze record: `config/FROZEN_V2.json`
+- Dataset size: 112 questions.
+- Development questions: 73.
+- TEST questions: 39.
+- Context budget: 1,800 tokens.
 
-**Answer behaviour** (run `20261111-131826`, 23 questions):
+The TEST runner checks the recorded dataset and configuration SHA-256 hashes and expected dataset counts before allowing execution.
 
-| | Answered | Claim coverage | Questions refused | Refusals on answerable questions |
-|---|---|---|---|---|
-| S2 | 0.957 (22/23) | 0.957 | 1 | n/a (no verifier) |
-| S3 | 0.696 (16/23) | 0.638 | 7 (3 of the 4 unanswerable) | 4/19 (21%) |
-| S3R | 0.826 (19/23) | 0.790 | 4 (3 of the 4 unanswerable) | 1/19 (5%) |
+The V2 freeze is an operational reproducibility record. It must not be represented as an untouched prospective confirmatory test.
 
-S3 shows fewer claims and answers fewer questions than S2 (coverage p_holm 0.0006, answered p_holm 0.013). S3R vs S3
-(citation repair) is **not significant** after correction (answered p_holm 0.23). 6 claims were repaired; the one
-remaining false refusal (q020) concerns claims that the annotator judged unsupported. Question-level refusal numbers
-were recomputed offline from the saved claims with `scripts/reverify.py`.
+For the submitted paper's reported results, use the archived run records, manifests and outputs associated with the reported run rather than assuming a new execution will reproduce every environmental detail.
 
-**Verifier against hand labels** (44 claims, one annotator; setting chosen on these same claims, so **in-sample**):
+A new TEST execution, where permitted by the freeze gate, remains a post-exposure re-evaluation.
 
-| Claims | Supported precision | Recall | F1 |
-|---|---|---|---|
-| S3 claims, labelling pass 1 | 0.875 (28/32) | 0.875 | 0.875 |
-| S3 claims, labelling pass 2 | 0.844 (27/32) | 0.900 | 0.871 |
-| S3R claims (pass 2 + 6 new rows) | 0.868 (33/38) | 0.971 | 0.917 |
-| For comparison: frozen topn setting, pass 1 | 0.944 (17/18) | 0.531 | 0.68 |
+November 19–20, 2026: A 115-question V2 primary candidate (73 DEV, 42 TEST) was documented and source-verified. Its amendments include AI-assisted source re-verification and subsequent computational reproduction of archived retrieval and NLI metrics. These checks were not independent human approval or a new prospective evaluation.
 
-95% Wilson intervals are wide (for example precision 27/32: 0.68-0.93). All 6 repaired claims were judged supported by
-their new passage (6 of 6). Self-agreement between the two labelling passes: 93.2%, Cohen's kappa 0.85 (0.89 for
-Supported vs not); this is one annotator re-labelling, not inter-annotator agreement.
+November 24, 2026: The 115-question candidate was superseded by the operational V2 freeze: 112 questions (73 DEV, 39 TEST). The corresponding dataset and configuration hashes are recorded in config/FROZEN_V2.json.
 
-**Reproducibility.** Two independent `--no-cache` runs produced the same claims (after duplicate removal).
 
-**Latency.** Not reliable. Generation on CPU takes roughly 45-60 s per question and dominates; differences between
-S2, S3 and S3R are within run-to-run noise. Do not report latency conclusions from these runs.
+## 9. Repository structure
 
-## Limitations (state these in any report)
-- **Evaluation size and design.** 23 development questions (19 single-hop, 4 unanswerable); no multi-hop, conflict or
-  held-out test questions. Questions q001-q004 are the template's example rows, kept in the set; most of the others were
-  drafted with an LLM from corpus text and reviewed (see the `source` field), which may favour retrieval.
-  Treat every result as exploratory. No claim about generalisation is supported.
-- **Verifier selection is in-sample.** The union premise and the Contested-off setting were chosen after inspecting
-  the same 44 claims that score them. `tau_entail` has almost no effect (NLI probabilities are close to 0 or 1), so
-  the precision/recall trade-off cannot be tuned with it. `docs/PREREGISTRATION.md` describes the protocol before the
-  test set; the v2 settings are a documented deviation from its `top_n` configuration.
-- **What is measured.** Support of a claim by its cited passage, not real-world truth. Single annotator; 44 claims.
-- **Known verifier failures.** (1) Text that is quoted as an example or marked as a perturbed claim is approved
-  because the words match (mention vs assertion; two q019 claims). (2) Claims that conflate two true facts (q003).
-  (3) Claims that depend on an unclear referent ("these operations", "this method") are not self-contained.
-  (4) PDF debris (small-caps splits, formula text) breaks some passages and claims.
-- **Answerability.** Claim support is not question relevance: a claim can be fully supported yet not answer the
-  question (q022). Unanswerable questions are therefore refused only partly (3 of 4).
-- **Contested detection** (cross-passage contradiction) produced false positives and is off in v2. It has no
-  conflict questions to validate it; the conflict test (T8) was not run.
-- **Generator weaknesses.** A 1.5B model can loop (one question produced 19 near-identical claims; duplicates are now
-  removed), can exceed the token limit (2 of 23 questions are still flagged `truncated`; their claims are salvaged
-  from the cut-off JSON), and sometimes cites the wrong passage (6 of 44 claims; S3R repairs these).
-- **Citation metrics.** The independent citation-NLI checker was unavailable offline, so `*_auto` citation metrics were
-  not produced (`--no-nli-metrics`). `citation_precision_auto` counts an unsupported claim's citations as irrelevant
-  (stricter than the literal ALCE rule).
-- **Retrieval metrics.** A chunk hits a gold span only if at least 90% of the span's words appear as one contiguous run in
-  the chunk (OCR typos tolerated). Keep gold spans short (about 40 words or fewer) and inside one chunk or its overlap.
-  nDCG credits each gold span once.
-- **Metadata.** Title and year completeness is 100%, but part of it comes from `data/papers/papers.csv` overrides, so it does
-  not validate the extractor. Heading detection is heuristic and noisy (some chunks carry wrong section names).
-- **Token counts** use a word-based approximation (`approx_tokens`); keep `pack.context_token_budget` well below `num_ctx`.
-- **Environment.** One machine (Windows 11, CPU, about 7 GB RAM). Results should not be generalised to other hardware.
-- **Not evaluated:** hypergraph retrieval, draft review, S4 encryption overhead, model sizes other than 1.5B.
-- This is not a plagiarism tool and gives no novelty score.
+| Directory | Purpose |
+|---|---|
+| `app/` | Streamlit application |
+| `config/` | System and evaluation configurations, freeze records |
+| `docs/` | Research protocol, methodology and documentation |
+| `eval/` | Evaluation runner, metrics, reporting and audit utilities |
+| `scripts/` | Setup, corpus and evaluation utilities |
+| `src/` | Core RAG implementation |
+| `tests/` | Automated tests |
+| `data/` | Evaluation data and local corpus-related material |
+| `runs/` | Local experiment outputs |
+| `logs/` | Local application and experiment logs |
+| `backups/` | Historical local recovery material |
 
-## Privacy modes: what is and is not protected
-`privacy.encrypt_at_rest: true` encrypts the SQLite database, the FAISS index and ID map, and the raw run outputs
-(`runs/<id>/*.jsonl.enc`). In that mode the **output cache is switched off** (it would hold prompts and evidence in
-plaintext) and logs store only hashes and IDs. Still plaintext: `scores.csv` / `report.md` (metrics and question IDs
-only), `manifest.json` (configuration and hashes), label and audit sheets (open-access evaluation corpus only; do not
-audit private drafts this way), the PDFs themselves, and anything the model server or the OS keeps. Memory is not
-protected: the index and database are decrypted into RAM. Out of scope: malware on the host, device theft.
+The `runs/`, `logs/`, local indexes, backups and working artifacts should not automatically be treated as public release material.
 
-**Offline protection.** `offline_guard` blocks non-loopback IP connections in-process (`connect` and `connect_ex`;
-Unix sockets allowed). It is not OS-level isolation. The stronger test, `scripts/run_offline.sh --netns` (Linux and
-root), **was not run**. Do not describe the in-process guard as complete network isolation, and do not claim more than this.
+## 10. Data and code availability
 
-## Test coverage
-| Test | Where | Status |
-|---|---|---|
-| T1 code correctness | `python -m pytest` (100+ tests) | done |
-| T2 ingestion | `ingest_all` prints metadata completeness | partial (extractor not checked by hand) |
-| T3 retrieval | `scores.csv`; S0 vs S1 | done on dev |
-| T4 answer quality | human ratings | not done |
-| T5 citation fidelity | `eval.audit_sample` and `scripts/reverify.py --human` | partial (44 claims, one annotator; automatic check not run) |
-| T6 verifier calibration | `scripts/reverify.py --human`; `eval.metrics` (`ece`, `risk_coverage`) | partial (precision and recall on 44 claims; no calibration curve) |
-| T7 abstention | `scripts/reverify.py` (question-level) | done on dev (only 4 unanswerable questions) |
-| T8 conflict | `contested_flag`, `silent_side_picking` | not done (no conflict questions) |
-| T9 draft review | `src/review_draft.py` | not done |
-| T10 efficiency | `latency_total` and per-stage `latency` in run JSONL | measured but unreliable |
-| T11 privacy | `src.audit`, `scripts/run_offline.sh`, `docs/PRIVACY_AUDIT.md` | partial (in-process guard only) |
-| T12 determinism | `--determinism N` | generation reproduced across two independent runs; the `--determinism` option itself was not run |
-| T13 ablation summary | `eval.report` paired table | partial (S0-S3R) |
-| T14 model size | `--models` | not done |
-| T15/T16 optional | `src/hypergraph.py`; second corpus | not done |
+Source code is available at:
 
-## Reproducing the reported results
-1. Check out the commit tagged for the results and install from `requirements.lock`.
-2. Download the corpus (`scripts/fetch_papers.py`; `data/papers/papers.csv` and `fetch_report.csv` list what was used) and run
-   `python -m src.cli build --force`.
-3. Start `llama-server` with the same GGUF and `-c 4096`; the run manifest (`runs/<id>/manifest.json`) records the
-   server-reported model path, the configuration and its hash, the lock-file hash, the corpus hash, the seed and the git commit.
-4. Run the commands under "Evaluation workflow".
+https://github.com/SujaAK/local-RAG
+
+The 40 source PDFs are subject to their respective copyright and licence terms and are not redistributed in this repository.
+
+Model weights are also excluded.
+
+The accompanying research package and archived experimental evidence should be retained in accordance with the applicable source licences and privacy considerations.
+
+## 11. Future work
+
+Potential extensions identified by the research include:
+
+- Prospective evaluation using a new question set frozen before system outputs are examined.
+- Independent checking of gold evidence.
+- Larger and more diverse scholarly corpora.
+- Controlled experiments isolating individual retrieval components.
+- Evaluation across different model sizes.
+- Calibration of NLI thresholds on development data.
+- More complete recording of execution commands, cache state, resource use and model-weight hashes.
+- Explicit privacy threat modelling, network testing and measured storage protection.
+
+## 12. Author
+
+**Suja Akhter**  
+Computer Engineering  
+Jamia Millia Islamia  
+New Delhi, India
+
+This work was conducted independently at the individual student level. Institutional affiliation does not imply institutional endorsement.

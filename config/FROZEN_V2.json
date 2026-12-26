@@ -1,0 +1,35 @@
+{
+  "version": "V2",
+  "status": "operational reproducibility freeze; revised post-run evaluation, not prospective confirmatory test",
+  "created_utc": "2026-11-24T09:50:18.210815+00:00",
+  "git_commit_at_freeze": "0f3226701da2650a7f5e630de1d43a5b4e06abef",
+  "working_tree_has_uncommitted_changes": true,
+  "dataset_path": "data/eval/questions.jsonl",
+  "dataset_sha256": "d987a92380a37fe95bf5bf66a04a9647448964e11198e0006928c89f5b08c1fd",
+  "dataset_rows": 112,
+  "dev_questions": 73,
+  "test_questions": 39,
+  "config_path": "config/config.win.topn.yaml",
+  "config_sha256": "04b057c01efc607debc6b14a09e0734e04acbe6e223c15646431ef79b1373c27",
+  "model": "qwen2.5-1.5b-instruct",
+  "context_token_budget": 1800,
+  "systems": [
+    "S0",
+    "S1",
+    "S2",
+    "S3",
+    "S3R"
+  ],
+  "sensitivity_only_test_ids": [
+    "q037",
+    "q039",
+    "q043",
+    "q044",
+    "q046",
+    "q060",
+    "q064",
+    "q065"
+  ],
+  "prior_test_exposure": "All 39 current TEST IDs were included in the previously run 42-question TEST cohort; the current run is therefore revised and post-run, not an untouched confirmatory evaluation.",
+  "v1_freeze_preserved": true
+}

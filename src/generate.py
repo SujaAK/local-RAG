@@ -1,4 +1,4 @@
-"""S7. Generation: claim-form (structured output) and baseline (free text with [S#] citations)."""
+﻿"""S7. Generation: claim-form (structured output) and baseline (free text with [S#] citations)."""
 from __future__ import annotations
 
 import json
@@ -29,6 +29,73 @@ def _messages(cfg, system_file: str, question: str, evidence_text: str):
             {"role": "user", "content": user}]
 
 
+
+def fit_evidence_context(cfg, question, evidence, system_file):
+    """Trim lowest-ranked evidence until the exact llama.cpp prompt fits its context."""
+    evidence = list(evidence)
+    if str(cfg.get("backend", "ollama")).lower() != "llamacpp":
+        from .pack import render_evidence
+        return evidence, render_evidence(evidence)
+
+    import urllib.request
+    from .pack import render_evidence
+
+    lc = cfg.get("llamacpp", {}) or {}
+    base = str(lc.get("url", "http://127.0.0.1:8080")).rstrip("/")
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    timeout = float(lc.get("timeout", 900))
+
+    def post_json(endpoint, payload):
+        req = urllib.request.Request(
+            base + endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(req, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+
+    try:
+        props_req = urllib.request.Request(base + "/props")
+        with opener.open(props_req, timeout=5) as response:
+            props = json.loads(response.read().decode("utf-8"))
+        context_size = int(
+            (props.get("default_generation_settings") or {}).get("n_ctx") or 0
+        )
+        if context_size <= 0:
+            raise ValueError("llama.cpp /props did not report a valid n_ctx")
+
+        gen = cfg.get("generation", {}) or {}
+        output_budget = int(gen.get("num_predict", 800))
+        if system_file != "system_baseline.txt":
+            retries = int(gen.get("parse_retries", 1))
+            factor = float(gen.get("retry_factor", 2))
+            for _ in range(retries):
+                output_budget = int(output_budget * factor)
+
+        while True:
+            evidence_text = render_evidence(evidence)
+            messages = _messages(cfg, system_file, question, evidence_text)
+            rendered = post_json(
+                "/apply-template",
+                {"messages": messages, "add_generation_prompt": True},
+            )["prompt"]
+            token_count = len(post_json("/tokenize", {"content": rendered})["tokens"])
+
+            if token_count + output_budget + 64 <= context_size:
+                return evidence, evidence_text
+
+            if not evidence:
+                raise RuntimeError(
+                    f"Question prompt alone needs {token_count} tokens; "
+                    f"{output_budget} output tokens and 64 safety tokens "
+                    f"do not fit llama.cpp context size {context_size}."
+                )
+
+            evidence.pop()
+
+    except Exception as exc:
+        raise RuntimeError(f"Exact llama.cpp context check failed: {exc}") from exc
+
 def _chat_ollama(cfg, model, messages, fmt, options) -> str:
     import ollama
 
@@ -54,8 +121,12 @@ def _chat_llamacpp(cfg, model, messages, fmt, num_predict=None) -> str:
     req = urllib.request.Request(url, data=json.dumps(body).encode("utf-8"),
                                  headers={"Content-Type": "application/json"})
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(req, timeout=float(lc.get("timeout", 900))) as r:
-        return json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
+    try:
+        with opener.open(req, timeout=float(lc.get("timeout", 900))) as r:
+            return json.loads(r.read().decode("utf-8"))["choices"][0]["message"]["content"]
+    except urllib.error.HTTPError as e:
+        error_body = e.read().decode("utf-8", errors="replace")
+        raise RuntimeError(f"llama.cpp HTTP {e.code}: {error_body}") from e
 
 
 _IDENT: dict[str, str] = {}

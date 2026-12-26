@@ -1,4 +1,4 @@
-﻿extends: config.yaml
+extends: config.yaml
 backend: llamacpp
 model: qwen2.5-1.5b-instruct
 llamacpp:
@@ -9,7 +9,7 @@ num_ctx: 4096
 generation:
   num_predict: 300
 pack:
-  context_token_budget: 2600
+  context_token_budget: 1800
 retrieval:
   dense_k: 15
   sparse_k: 15
